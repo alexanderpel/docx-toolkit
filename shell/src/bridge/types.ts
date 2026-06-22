@@ -46,6 +46,13 @@ export type ParentToShellMessage =
     }
   | { type: "refresh-token"; authToken: string }
   | { type: "set-theme"; theme: ShellTheme; themeTokens: ShellThemeTokens }
+  // Find/replace driven by the host's search box.
+  | { type: "search"; term: string; caseSensitive: boolean }
+  | { type: "search-next" }
+  | { type: "search-previous" }
+  | { type: "search-replace"; replaceTerm: string }
+  | { type: "search-replace-all"; replaceTerm: string }
+  | { type: "search-clear" }
   | { type: "destroy" };
 
 export type ShellToParentMessage =
@@ -55,4 +62,6 @@ export type ShellToParentMessage =
   | { type: "mark-seeded" }
   | { type: "navigate-document"; fileId: string }
   | { type: "error"; code: string; message: string }
+  // Match count + active index after a search/navigate/replace.
+  | { type: "search-state"; resultIndex: number; resultsLength: number }
   | { type: "first-paint" };

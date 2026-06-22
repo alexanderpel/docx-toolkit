@@ -5,8 +5,12 @@ import "superdoc/style.css";
 import { USER_PRESENCE_COLORS } from "@/constants/userPresenceColors";
 import { createDocxHeadingShortcuts } from "@/editor/docxHeadingShortcuts";
 import { useDocxEditorProvider, type CollabConfig } from "@/hooks/useDocxEditorProvider";
+import { sendToParent, subscribeToParent } from "@/bridge/parent";
 
 import type { AwarenessUser, ShellMode, ShellUser } from "@/bridge/types";
+
+// super-editor's Search extension match shape (the fields we use).
+type SearchMatch = { from: number; to: number };
 
 const SAVE_DEBOUNCE_MS = 5000;
 
@@ -356,6 +360,142 @@ export const DocxShell = ({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Find/replace driven by the host's search box over the bridge. Uses
+  // super-editor's public commands: `search` (returns matches), `goToSearchResult`
+  // (navigate), and `insertContentAt` (replace a match range with literal text).
+  const searchMatchesRef = useRef<SearchMatch[]>([]);
+  const searchActiveIndexRef = useRef(0);
+  const searchQueryRef = useRef<{ term: string; caseSensitive: boolean }>({ term: "", caseSensitive: false });
+
+  useEffect(() => {
+    const postState = () =>
+      sendToParent({
+        type: "search-state",
+        resultIndex: searchActiveIndexRef.current,
+        resultsLength: searchMatchesRef.current.length,
+      });
+
+    const runSearch = (term: string, caseSensitive: boolean) => {
+      const editor = editorRef.current;
+      searchQueryRef.current = { term, caseSensitive };
+      if (!editor) return;
+      if (!term) {
+        try {
+          editor.commands.search("");
+        } catch {
+          /* extension may be absent */
+        }
+        searchMatchesRef.current = [];
+        searchActiveIndexRef.current = 0;
+        postState();
+        return;
+      }
+      let matches: SearchMatch[] = [];
+      try {
+        matches = (editor.commands.search(term, { caseSensitive }) as SearchMatch[]) || [];
+      } catch {
+        matches = [];
+      }
+      searchMatchesRef.current = matches;
+      searchActiveIndexRef.current = 0;
+      if (matches.length) {
+        try {
+          editor.commands.goToSearchResult(matches[0]);
+        } catch {
+          /* noop */
+        }
+      }
+      postState();
+    };
+
+    // Re-run the active query after an edit so counts/positions stay correct.
+    const refreshAfterEdit = (preferredIndex: number) => {
+      const editor = editorRef.current;
+      const { term, caseSensitive } = searchQueryRef.current;
+      let matches: SearchMatch[] = [];
+      try {
+        matches = term ? ((editor?.commands.search(term, { caseSensitive }) as SearchMatch[]) || []) : [];
+      } catch {
+        matches = [];
+      }
+      searchMatchesRef.current = matches;
+      searchActiveIndexRef.current = matches.length ? Math.max(0, Math.min(preferredIndex, matches.length - 1)) : 0;
+      if (matches.length) {
+        try {
+          editor?.commands.goToSearchResult(matches[searchActiveIndexRef.current]);
+        } catch {
+          /* noop */
+        }
+      }
+      postState();
+    };
+
+    const goToIndex = (index: number) => {
+      const editor = editorRef.current;
+      const matches = searchMatchesRef.current;
+      if (!editor || !matches.length) return;
+      searchActiveIndexRef.current = Math.max(0, Math.min(index, matches.length - 1));
+      try {
+        editor.commands.goToSearchResult(matches[searchActiveIndexRef.current]);
+      } catch {
+        /* noop */
+      }
+      postState();
+    };
+
+    const replaceMatch = (match: SearchMatch, replaceTerm: string) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      try {
+        editor.chain().focus().insertContentAt({ from: match.from, to: match.to }, replaceTerm, { asText: true }).run();
+      } catch {
+        /* noop */
+      }
+    };
+
+    const replaceCurrent = (replaceTerm: string) => {
+      const match = searchMatchesRef.current[searchActiveIndexRef.current];
+      if (!match) return;
+      const index = searchActiveIndexRef.current;
+      replaceMatch(match, replaceTerm);
+      refreshAfterEdit(index);
+    };
+
+    const replaceAll = (replaceTerm: string) => {
+      // Back-to-front: replacing a later range never shifts an earlier one's positions.
+      const ordered = [...searchMatchesRef.current].sort((a, b) => b.from - a.from);
+      for (const match of ordered) replaceMatch(match, replaceTerm);
+      refreshAfterEdit(0);
+    };
+
+    const unsubscribe = subscribeToParent((message) => {
+      switch (message.type) {
+        case "search":
+          runSearch(message.term, message.caseSensitive);
+          break;
+        case "search-next":
+          goToIndex(searchActiveIndexRef.current + 1);
+          break;
+        case "search-previous":
+          goToIndex(searchActiveIndexRef.current - 1);
+          break;
+        case "search-replace":
+          replaceCurrent(message.replaceTerm);
+          break;
+        case "search-replace-all":
+          replaceAll(message.replaceTerm);
+          break;
+        case "search-clear":
+          runSearch("", false);
+          break;
+        default:
+          break;
+      }
+    });
+
+    return unsubscribe;
   }, []);
 
   if (isError) {
