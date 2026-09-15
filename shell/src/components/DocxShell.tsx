@@ -432,11 +432,13 @@ export const DocxShell = ({
       postState();
     };
 
+    // Wraps in both directions, matching the host's search box and the other
+    // search backends.
     const goToIndex = (index: number) => {
       const editor = editorRef.current;
       const matches = searchMatchesRef.current;
       if (!editor || !matches.length) return;
-      searchActiveIndexRef.current = Math.max(0, Math.min(index, matches.length - 1));
+      searchActiveIndexRef.current = ((index % matches.length) + matches.length) % matches.length;
       try {
         editor.commands.goToSearchResult(matches[searchActiveIndexRef.current]);
       } catch {
