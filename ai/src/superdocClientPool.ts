@@ -56,13 +56,22 @@ const scheduleIdleClose = (e: Entry) => {
   }, POOL_IDLE_MS);
 };
 
+// Only the storage origins HERO signs links for: the endpoint may run without a secret.
+const SEED_ORIGINS = new Set((process.env.SEED_URL_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean));
+const MAX_SEED_BYTES = 50 * 1024 * 1024;
+
 // The SDK seeds from a file path, so the stored .docx is downloaded for the length of the open.
 const downloadSeed = async (seedUrl: string): Promise<string> => {
-  const res = await fetch(seedUrl, { signal: AbortSignal.timeout(CONNECT_MS) });
+  const url = new URL(seedUrl);
+  if (url.protocol !== "https:" || !SEED_ORIGINS.has(url.origin)) throw new Error("seedUrl origin not allowed");
+  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(CONNECT_MS) });
   if (!res.ok) throw new Error(`seed download failed: ${res.status}`);
+  if (Number(res.headers.get("content-length") ?? 0) > MAX_SEED_BYTES) throw new Error("seed file too large");
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.byteLength > MAX_SEED_BYTES) throw new Error("seed file too large");
   const dir = await mkdtemp(join(tmpdir(), "docx-seed-"));
   const path = join(dir, "seed.docx");
-  await writeFile(path, Buffer.from(await res.arrayBuffer()));
+  await writeFile(path, bytes);
   return path;
 };
 
