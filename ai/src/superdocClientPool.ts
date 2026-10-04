@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createSuperDocClient, type SuperDocClient, type SuperDocDocument } from "@superdoc-dev/sdk";
 
 const HOCUSPOCUS_URL = process.env.HOCUSPOCUS_URL ?? "ws://localhost:2000";
@@ -53,8 +56,19 @@ const scheduleIdleClose = (e: Entry) => {
   }, POOL_IDLE_MS);
 };
 
-const connectEntry = async (documentId: string): Promise<Entry> => {
+// The SDK seeds from a file path, so the stored .docx is downloaded for the length of the open.
+const downloadSeed = async (seedUrl: string): Promise<string> => {
+  const res = await fetch(seedUrl, { signal: AbortSignal.timeout(CONNECT_MS) });
+  if (!res.ok) throw new Error(`seed download failed: ${res.status}`);
+  const dir = await mkdtemp(join(tmpdir(), "docx-seed-"));
+  const path = join(dir, "seed.docx");
+  await writeFile(path, Buffer.from(await res.arrayBuffer()));
+  return path;
+};
+
+const connectEntry = async (documentId: string, seedUrl?: string): Promise<Entry> => {
   if (pool.size >= POOL_MAX) await evictLRU();
+  const seedPath = seedUrl ? await downloadSeed(seedUrl) : undefined;
 
   // One SuperDocClient per room: keeps lifecycle/dispose semantics simple and
   // isolates child-process failures to a single document.
@@ -76,11 +90,13 @@ const connectEntry = async (documentId: string): Promise<Entry> => {
 
       client
         .open({
+          ...(seedPath ? { doc: seedPath } : {}),
           collaboration: {
             providerType: "hocuspocus",
             url: HOCUSPOCUS_URL,
             documentId: `${DOCX_ROOM_PREFIX}${documentId}`,
             tokenEnv: AI_SERVICE_TOKEN_ENV,
+            ...(seedPath ? { onMissing: "seedFromDoc" as const } : {}),
           },
         })
         .then((h) => {
@@ -115,6 +131,8 @@ const connectEntry = async (documentId: string): Promise<Entry> => {
       // best-effort
     }
     throw err;
+  } finally {
+    if (seedPath) await rm(join(seedPath, ".."), { recursive: true, force: true });
   }
 
   return {
@@ -129,6 +147,7 @@ const connectEntry = async (documentId: string): Promise<Entry> => {
 
 export const acquireRoom = async (
   documentId: string,
+  seedUrl?: string,
 ): Promise<{ handle: SuperDocDocument; release: () => void }> => {
   let entry = pool.get(documentId);
   if (!entry) {
@@ -136,7 +155,7 @@ export const acquireRoom = async (
     if (!inflight) {
       inflight = (async () => {
         try {
-          const built = await connectEntry(documentId);
+          const built = await connectEntry(documentId, seedUrl);
           pool.set(documentId, built);
           return built;
         } finally {

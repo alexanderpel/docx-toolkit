@@ -39,10 +39,11 @@ export const createServer = (): express.Express => {
     documentId?: string;
     tool?: string;
     args?: Record<string, unknown>;
+    seedUrl?: string;
   };
 
   app.post("/apply-tool", requireSecret, async (req, res) => {
-    const { documentId, tool, args } = (req.body ?? {}) as ApplyToolBody;
+    const { documentId, tool, args, seedUrl } = (req.body ?? {}) as ApplyToolBody;
     if (!documentId || !tool) {
       res.status(400).json({ error: "missing documentId or tool" });
       return;
@@ -50,7 +51,7 @@ export const createServer = (): express.Express => {
 
     let release: (() => void) | null = null;
     try {
-      const { handle, release: rel } = await acquireRoom(documentId);
+      const { handle, release: rel } = await acquireRoom(documentId, seedUrl);
       release = rel;
       const { result, inverseOp } = await dispatch(handle, tool, args ?? {});
       res.json({ result, inverseOp });
