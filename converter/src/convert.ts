@@ -107,13 +107,32 @@ export type ConvertResult = {
   footnotes: Record<string, string>;
 };
 
+// SuperDoc drops a run whose only text is a non-breaking space, gluing "Exhibit" and "C" into "ExhibitC". It
+// reads a private-use character in its place, given back as the space in the JSON.
+const NBSP_STAND_IN = "\uE000";
+const NBSP_IN_XML = /&#160;|&#xA0;|&nbsp;|\u00A0/gi;
+
+const withNbspStandIns = (entries: DocxFileEntry[]) =>
+  entries.map((entry) => (/^word[\\/][^\\/]+\.xml$/.test(entry.name) ? { ...entry, content: entry.content.replace(NBSP_IN_XML, NBSP_STAND_IN) } : entry));
+
+const restoreNbsp = (node: unknown): unknown => {
+  if (Array.isArray(node)) return node.map(restoreNbsp);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    out[key] = typeof value === "string" ? value.replaceAll(NBSP_STAND_IN, "\u00A0") : restoreNbsp(value);
+  }
+  return out;
+};
+
 export const convertDocxBase64 = async (base64Raw: string): Promise<ConvertResult> => {
   const buffer = Buffer.from(base64Raw, "base64");
 
   const { window } = new JSDOM("<!DOCTYPE html><html><body></body></html>");
   const { document } = window;
 
-  const [content, media, mediaFiles, fonts] = await (Editor as any).loadXmlData(buffer, true);
+  const [loaded, media, mediaFiles, fonts] = await (Editor as any).loadXmlData(buffer, true);
+  const content = withNbspStandIns(loaded as DocxFileEntry[]);
 
   const editor = new (Editor as any)({
     mode: "docx",
@@ -129,7 +148,7 @@ export const convertDocxBase64 = async (base64Raw: string): Promise<ConvertResul
     document,
   });
 
-  const json = editor.getJSON();
+  const json = restoreNbsp(editor.getJSON());
   const styleAlignments = extractStyleAlignments(content as DocxFileEntry[]);
   const footnotes = extractFootnoteContents(content as DocxFileEntry[]);
 
