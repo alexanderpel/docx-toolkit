@@ -1,6 +1,6 @@
 import express from "express";
 
-import { convertDocxBase64 } from "./convert.js";
+import { ConversionAbortedError, convertIsolated } from "./isolated.js";
 
 const BODY_LIMIT_MB = Number(process.env.CONVERTER_BODY_LIMIT_MB ?? 50);
 // Base64 inflates payloads by ~33%, so a 50MB docx is ~67MB encoded. Pad the
@@ -76,13 +76,14 @@ export const createServer = (): express.Express => {
     try {
       const result = await inTurn(() => {
         waiting--;
-        return convertDocxBase64(base64Raw);
+        return convertIsolated(base64Raw);
       });
       res.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error("[converter] convert failed:", message);
-      res.status(500).json({ error: "conversion failed", detail: message.slice(0, 200) });
+      const status = err instanceof ConversionAbortedError ? 503 : 500;
+      res.status(status).json({ error: "conversion failed", detail: message.slice(0, 200) });
     }
   });
 
