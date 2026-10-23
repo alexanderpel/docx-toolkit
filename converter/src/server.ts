@@ -7,6 +7,16 @@ const BODY_LIMIT_MB = Number(process.env.CONVERTER_BODY_LIMIT_MB ?? 50);
 // JSON body limit to keep comfortable headroom.
 const BODY_LIMIT = `${Math.ceil(BODY_LIMIT_MB * 1.4)}mb`;
 
+// One conversion at a time: a large agreement needs 2GB or more, so parallel ones could take the machine down.
+// Past CONVERTER_MAX_QUEUE waiting, a request is turned away as busy rather than queued.
+let turn: Promise<unknown> = Promise.resolve();
+let waiting = 0;
+const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
+  const next = turn.then(task, task);
+  turn = next.catch(() => undefined);
+  return next;
+};
+
 // Reads env at handler-call time so per-test overrides apply.
 export const createServer = (): express.Express => {
   const app = express();
@@ -57,8 +67,17 @@ export const createServer = (): express.Express => {
       return;
     }
 
+    if (waiting >= Number(process.env.CONVERTER_MAX_QUEUE ?? 20)) {
+      res.status(429).json({ error: "busy", detail: "too many documents are waiting to convert" });
+      return;
+    }
+
+    waiting++;
     try {
-      const result = await convertDocxBase64(base64Raw);
+      const result = await inTurn(() => {
+        waiting--;
+        return convertDocxBase64(base64Raw);
+      });
       res.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
