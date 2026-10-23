@@ -140,7 +140,60 @@ const restoreNbsp = (node: unknown): unknown => {
   return out;
 };
 
-export const convertDocxBase64 = async (base64Raw: string): Promise<ConvertResult> => {
+// Loading a document dispatches tens of thousands of steps, and three plugins walk every one of them: 15s and 3GB
+// on a 300KB agreement. Shown the whole document as one change instead, they do one pass with the same result.
+const WHOLE_DOCUMENT_STEPS = 1000;
+type AppendTransaction = (transactions: any[], oldState: any, newState: any) => any;
+
+const asWholeDocument = (transactions: any[], newState: any) => {
+  const size = newState.doc.content.size;
+  const whole = { forEach: (f: (a: number, b: number, c: number, d: number) => void) => f(0, size, 0, size), map: (pos: number) => pos };
+  // What the plugins read besides ranges: removed marks, and preserve metas from every transaction.
+  const removedMarks = transactions.flatMap((tr) => tr.steps.filter((step: any) => step.toJSON?.().stepType === "removeMark"));
+  const getMeta = (key: unknown) => {
+    const values = transactions.map((tr) => tr.getMeta(key)).filter((value) => value !== undefined);
+    return values.length && values.every(Array.isArray) ? values.flat() : values[0];
+  };
+  return [
+    {
+      docChanged: true,
+      steps: [{ from: 0, to: size, toJSON: () => ({ stepType: "replace" }), getMap: () => whole }, ...removedMarks],
+      mapping: { map: (pos: number) => pos, maps: [whole] },
+      getMeta,
+    },
+  ];
+};
+
+const coalescing = (append: AppendTransaction): AppendTransaction =>
+  function (this: unknown, transactions, oldState, newState) {
+    const steps = transactions.reduce((sum, tr) => sum + tr.steps.length, 0);
+    const many = steps > WHOLE_DOCUMENT_STEPS && transactions.some((tr) => tr.docChanged);
+    return append.call(this, many ? asWholeDocument(transactions, newState) : transactions, oldState, newState);
+  };
+
+/** SuperDoc's extensions, the run plugins (wrap in runs, inline run properties) and table style normalisation coalescing. */
+const importExtensions = () => {
+  const extensions = getStarterExtensions() as any[];
+  for (const extension of extensions) {
+    const add = extension.config?.addPmPlugins;
+    if (!add || !["run", "table"].includes(extension.name)) continue;
+    extension.config.addPmPlugins = function (this: unknown, ...args: unknown[]) {
+      const plugins = add.apply(this, args);
+      plugins.forEach((plugin: any, index: number) => {
+        const key = String(plugin?.spec?.key?.key ?? "");
+        const slow = extension.name === "run" ? plugins.length === 3 && index < 2 : key.startsWith("tableStyleNormalization");
+        if (slow && plugin.spec.appendTransaction) plugin.spec.appendTransaction = coalescing(plugin.spec.appendTransaction);
+      });
+      return plugins;
+    };
+  }
+  return extensions;
+};
+
+export const convertDocxBase64 = async (
+  base64Raw: string,
+  { wholeDocumentPasses = true }: { wholeDocumentPasses?: boolean } = {},
+): Promise<ConvertResult> => {
   const buffer = Buffer.from(base64Raw, "base64");
 
   const { window } = new JSDOM("<!DOCTYPE html><html><body></body></html>");
@@ -153,7 +206,7 @@ export const convertDocxBase64 = async (base64Raw: string): Promise<ConvertResul
     mode: "docx",
     documentId: "headless-import",
     element: document.createElement("div"),
-    extensions: getStarterExtensions(),
+    extensions: wholeDocumentPasses ? importExtensions() : getStarterExtensions(),
     fileSource: buffer,
     content,
     media,
