@@ -43,7 +43,10 @@ export type ParentToShellMessage =
       theme: ShellTheme;
       themeTokens: ShellThemeTokens;
       mode: ShellMode;
+      /** The host answers request-token. Without it the shell only has the tokens pushed to it. */
+      tokenOnRequest?: boolean;
     }
+  // Empty when the host has no token to give.
   | { type: "refresh-token"; authToken: string }
   | { type: "set-theme"; theme: ShellTheme; themeTokens: ShellThemeTokens }
   // Find/replace driven by the host's search box.
@@ -57,6 +60,7 @@ export type ParentToShellMessage =
 
 export type ShellToParentMessage =
   | { type: "ready"; nonce?: string }
+  | { type: "request-token" }
   | { type: "awareness"; users: AwarenessUser[] }
   | { type: "save-blob"; base64: string }
   | { type: "mark-seeded" }

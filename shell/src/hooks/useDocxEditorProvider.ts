@@ -9,6 +9,8 @@ const DOCX_ROOM_PREFIX = "docx:";
 export type CollabConfig = {
   hocuspocusUrl: string;
   token: string;
+  /** Asked on every connect, so a socket waking from sleep never sends the token it left with. */
+  getToken: () => Promise<string>;
   onPermissionDenied?: () => void;
   onAuthError?: (reason: string) => void;
 };
@@ -34,9 +36,8 @@ export type UseDocxEditorProviderReturn = {
 // Provider creation is performed in a useEffect (not during render), so it
 // follows React's purity rules and survives StrictMode's mount → unmount
 // → remount pattern + Vite HMR without leaking WebSocket connections. The
-// effect keys on `documentId` and the `hocuspocusUrl`; token rotation is
-// pushed into the existing provider's config so it never recreates the
-// connection.
+// effect keys on `documentId` and the `hocuspocusUrl`; the provider asks for
+// a token on each connect, so token rotation never recreates the connection.
 export const useDocxEditorProvider = ({
   documentId,
   collab,
@@ -51,8 +52,7 @@ export const useDocxEditorProvider = ({
   collabRef.current = collab;
 
   // Recreate the Y.Doc + provider whenever the document or the server URL
-  // changes. Token rotation does NOT trigger a recreate — that lives in
-  // the separate effect below.
+  // changes. Token rotation does NOT trigger a recreate.
   const hocuspocusUrl = collab?.hocuspocusUrl ?? "";
   const initialToken = collab?.token ?? "";
   const isCollab = collab !== null;
@@ -87,16 +87,22 @@ export const useDocxEditorProvider = ({
 
     let hadInitAuth = false;
     let hadInitSync = false;
+    let sentToken = "";
 
     const provider = new HocuspocusProvider({
       url: hocuspocusUrl,
       name: roomName,
-      token: initialToken,
+      token: async () => {
+        sentToken = (await collabRef.current?.getToken()) ?? "";
+        return sentToken;
+      },
       document: yDoc,
       onAuthenticated: () => {
         hadInitAuth = true;
       },
       onAuthenticationFailed: (data) => {
+        // Refused for having no token, which says nothing about access. The provider re-dials within 30s.
+        if (!sentToken) return;
         if (data.reason === "permission-denied" && !hadInitAuth) {
           collabRef.current?.onPermissionDenied?.();
           return;
@@ -125,17 +131,9 @@ export const useDocxEditorProvider = ({
       setProviderLoaded(isCollab ? false : true);
     };
     // We intentionally do NOT depend on `initialToken` for recreation —
-    // token rotation flows through the configuration update effect below.
-    // Including it here would tear down the WebSocket on every refresh.
+    // including it here would tear down the WebSocket on every refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId, hocuspocusUrl, isCollab]);
-
-  // Token rotation: just update the live configuration. No recreate.
-  useEffect(() => {
-    if (providerRef.current && collab?.token) {
-      providerRef.current.configuration.token = collab.token;
-    }
-  }, [collab?.token]);
 
   return {
     provider: providerRef,

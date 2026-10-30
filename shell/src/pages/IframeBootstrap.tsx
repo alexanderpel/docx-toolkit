@@ -52,6 +52,8 @@ export const IframeBootstrap = ({ mode }: IframeBootstrapProps) => {
         return;
       }
       if (message.type === "refresh-token") {
+        // Empty when the host couldn't get one: the last token is still the best we have.
+        if (!message.authToken) return;
         setToken(message.authToken);
         tokenRef.current = message.authToken;
         return;
@@ -86,6 +88,19 @@ export const IframeBootstrap = ({ mode }: IframeBootstrapProps) => {
     if (!res.ok) return null;
     const data = (await res.json()) as { url?: string | null; seededAt?: number | null };
     return { url: data.url ?? null, seededAt: data.seededAt ?? null };
+  }, [init]);
+
+  const getToken = useCallback(async () => {
+    if (!init?.tokenOnRequest) return tokenRef.current;
+
+    return new Promise<string>((resolve) => {
+      const unsubscribe = subscribeToParent((message) => {
+        if (message.type !== "refresh-token") return;
+        unsubscribe();
+        resolve(message.authToken);
+      });
+      sendToParent({ type: "request-token" });
+    });
   }, [init]);
 
   const handleAwareness = useCallback((users: AwarenessUser[]) => {
@@ -127,6 +142,7 @@ export const IframeBootstrap = ({ mode }: IframeBootstrapProps) => {
       collab={{
         hocuspocusUrl: init.hocuspocusUrl,
         token,
+        getToken,
         onPermissionDenied: () =>
           sendToParent({ type: "error", code: "permission-denied", message: "auth rejected" }),
         onAuthError: (reason) =>
