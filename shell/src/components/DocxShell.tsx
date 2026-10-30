@@ -96,6 +96,8 @@ export const DocxShell = ({
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
 
+  // Not `collab` itself: a new object each render, so depending on it rebuilt the editor at every token refresh.
+  const isCollab = collab !== null;
   const { provider, doc, isInitialized, isError } = useDocxEditorProvider({
     documentId,
     collab,
@@ -202,7 +204,7 @@ export const DocxShell = ({
         colors: USER_PRESENCE_COLORS as unknown as string[],
         editorExtensions,
         documents: [
-          collab
+          isCollab
             ? {
                 id: documentId,
                 type: "docx",
@@ -246,7 +248,7 @@ export const DocxShell = ({
         },
       };
 
-      if (collab && provider.current) {
+      if (isCollab && provider.current) {
         baseConfig.modules = {
           collaboration: {
             ydoc: doc.current,
@@ -279,7 +281,7 @@ export const DocxShell = ({
     provider,
     mode,
     user,
-    collab,
+    isCollab,
     editorExtensions,
     fetchDownloadMeta,
     scheduleSave,
