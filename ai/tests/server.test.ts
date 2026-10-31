@@ -122,7 +122,7 @@ describe("POST /apply-tool — dispatch wiring", () => {
       result: { word_count: 12 },
       inverseOp: { tool: "list", args: { action: "outdent" } },
     });
-    expect(acquireMock).toHaveBeenCalledWith("doc-7");
+    expect(acquireMock).toHaveBeenCalledWith("doc-7", undefined);
     expect(dispatchMock).toHaveBeenCalledWith(
       { stub: true },
       "get_content",

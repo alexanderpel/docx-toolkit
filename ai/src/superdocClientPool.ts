@@ -1,15 +1,19 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSuperDocClient, type SuperDocClient, type SuperDocDocument } from "@superdoc-dev/sdk";
+import * as Y from "yjs";
+import { HocuspocusProvider } from "@hocuspocus/provider";
+import { createSuperDocClient, dispatchSuperDocTool, type SuperDocClient, type SuperDocDocument } from "@superdoc-dev/sdk";
 
 const HOCUSPOCUS_URL = process.env.HOCUSPOCUS_URL ?? "ws://localhost:2000";
 const AI_SERVICE_TOKEN_ENV = "HOCUSPOCUS_AI_SERVICE_SECRET";
 const POOL_MAX = Number(process.env.AI_HOCUSPOCUS_POOL_MAX ?? 16);
 const POOL_IDLE_MS = Number(process.env.AI_HOCUSPOCUS_POOL_IDLE_MS ?? 300_000);
-const CONNECT_MS = Number(process.env.AI_HOCUSPOCUS_CONNECT_MS ?? 10_000);
+// Seeding a long agreement takes most of this; it stays inside the 90s HERO waits, so the failure is ours to report.
+const CONNECT_MS = Number(process.env.AI_HOCUSPOCUS_CONNECT_MS ?? 80_000);
 
 const DOCX_ROOM_PREFIX = "docx:";
+const RESET_ROOM_MS = 5_000;
 
 type Entry = {
   documentId: string;
@@ -75,6 +79,49 @@ const downloadSeed = async (seedUrl: string): Promise<string> => {
   return path;
 };
 
+// A seed writes the room's metadata first and the document last. Cut off between the two, the room reads as existing
+// and stays blank for every client, the viewer included, until it is empty again. A room with text is left alone.
+const resetBlankRoom = async (documentId: string) => {
+  const doc = new Y.Doc();
+  const provider = new HocuspocusProvider({
+    url: HOCUSPOCUS_URL,
+    name: `${DOCX_ROOM_PREFIX}${documentId}`,
+    document: doc,
+    token: process.env[AI_SERVICE_TOKEN_ENV] ?? "",
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cleared = (async () => {
+    await new Promise<void>((resolve) => provider.on("synced", () => resolve()));
+    const body = doc.getXmlFragment("supereditor");
+    if (body.toString().replace(/<[^>]+>/g, "").trim()) return;
+    doc.transact(() => {
+      body.delete(0, body.length);
+      for (const name of ["meta", "parts"]) doc.getMap(name).clear();
+    });
+    await new Promise<void>((resolve) => {
+      const settled = () => {
+        if (provider.hasUnsyncedChanges) return;
+        provider.off("unsyncedChanges", settled);
+        resolve();
+      };
+      provider.on("unsyncedChanges", settled);
+      settled();
+    });
+  })();
+  try {
+    await Promise.race([
+      cleared,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timed out")), RESET_ROOM_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    provider.destroy();
+    doc.destroy();
+  }
+};
+
 const connectEntry = async (documentId: string, seedUrl?: string): Promise<Entry> => {
   if (pool.size >= POOL_MAX) await evictLRU();
   const seedPath = seedUrl ? await downloadSeed(seedUrl) : undefined;
@@ -83,6 +130,7 @@ const connectEntry = async (documentId: string, seedUrl?: string): Promise<Entry
   // isolates child-process failures to a single document.
   const client = createSuperDocClient({
     env: { [AI_SERVICE_TOKEN_ENV]: process.env[AI_SERVICE_TOKEN_ENV] ?? "" },
+    watchdogTimeoutMs: Math.max(30_000, CONNECT_MS + 1_000),
   });
 
   let handle: SuperDocDocument | null = null;
@@ -126,6 +174,11 @@ const connectEntry = async (documentId: string, seedUrl?: string): Promise<Entry
           reject(new Error(`superdoc open failed: ${msg}`));
         });
     });
+
+    // A success here would have HERO mark the file seeded, and it would open blank.
+    if (seedPath && !String(await dispatchSuperDocTool(handle, "superdoc_get_content", { action: "text" })).trim()) {
+      throw new Error("the Word file has no content here yet: open it once in HERO, then try again");
+    }
   } catch (err) {
     if (handle) {
       try {
@@ -138,6 +191,11 @@ const connectEntry = async (documentId: string, seedUrl?: string): Promise<Entry
       await client.dispose();
     } catch {
       // best-effort
+    }
+    if (seedPath) {
+      await resetBlankRoom(documentId).catch((resetErr: unknown) =>
+        console.error("[docx-ai] blank room left as it is:", documentId, resetErr instanceof Error ? resetErr.message : resetErr)
+      );
     }
     throw err;
   } finally {
