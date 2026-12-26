@@ -214,6 +214,8 @@ export const convertDocxBase64 = async (
     fonts,
     isHeadless: true,
     document,
+    // Or SuperDoc tells its maker about every document it opens.
+    telemetry: { enabled: false },
   });
 
   const json = restoreNbsp(editor.getJSON());

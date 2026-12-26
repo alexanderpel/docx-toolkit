@@ -203,6 +203,8 @@ export const DocxShell = ({
         users: [user],
         colors: USER_PRESENCE_COLORS as unknown as string[],
         editorExtensions,
+        // Or SuperDoc sends its maker this page's address and the browser's details for every document it opens.
+        telemetry: { enabled: false },
         documents: [
           isCollab
             ? {

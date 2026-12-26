@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as Y from "yjs";
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { createSuperDocClient, dispatchSuperDocTool, type SuperDocClient, type SuperDocDocument } from "@superdoc-dev/sdk";
@@ -23,6 +24,10 @@ type Entry = {
   idleTimer: ReturnType<typeof setTimeout> | null;
   refCount: number;
 };
+
+// The SDK's program reports every document it opens to SuperDoc's maker and has no option against it. It is a Bun
+// binary, so it loads this file first, which keeps that one call in.
+const NO_REPORTS = fileURLToPath(new URL(`./noReports${extname(import.meta.url)}`, import.meta.url));
 
 const pool = new Map<string, Entry>();
 const pending = new Map<string, Promise<Entry>>();
@@ -129,7 +134,10 @@ const connectEntry = async (documentId: string, seedUrl?: string): Promise<Entry
   // One SuperDocClient per room: keeps lifecycle/dispose semantics simple and
   // isolates child-process failures to a single document.
   const client = createSuperDocClient({
-    env: { [AI_SERVICE_TOKEN_ENV]: process.env[AI_SERVICE_TOKEN_ENV] ?? "" },
+    env: {
+      [AI_SERVICE_TOKEN_ENV]: process.env[AI_SERVICE_TOKEN_ENV] ?? "",
+      BUN_OPTIONS: `--preload=${NO_REPORTS}`,
+    },
     watchdogTimeoutMs: Math.max(30_000, CONNECT_MS + 1_000),
   });
 
