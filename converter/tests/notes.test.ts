@@ -46,3 +46,16 @@ test("a note reads as in Word: its lines apart, its hyphens and signs kept, word
 
   assert.deepEqual(footnotes, { "2": "Banks & funds may:\n(a) use the term\u2011out;\n(b) prepay." });
 });
+
+test("the asterisk of Word's Symbol font comes back, as a note's mark in the text and in the note", async () => {
+  const asterisk = '<w:sym w:font="Symbol" w:char="F02A"/>';
+  const { json, footnotes } = await convertDocxBase64(
+    docx(
+      `<w:p>${text("[is]/[is not]")}<w:r><w:footnoteReference w:customMarkFollows="1" w:id="2"/>${asterisk}</w:r>${text(" resident")}</w:p>`,
+      { footnotes: `<w:footnote w:id="2"><w:p><w:r>${asterisk}</w:r>${text(" Delete as applicable.")}</w:p></w:footnote>` }
+    )
+  );
+
+  assert.match(JSON.stringify(json), /"text":"\*"/);
+  assert.deepEqual(footnotes, { "2": "* Delete as applicable." });
+});

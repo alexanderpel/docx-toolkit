@@ -112,7 +112,7 @@ const NBSP_IN_XML = /&#160;|&#xA0;|&nbsp;|\u00A0/gi;
 // as the Unicode character its font draws.
 const SYMBOLS: Record<string, Record<string, string>> = {
   wingdings: { F09F: "•", F06C: "●", F06E: "■", F0A7: "▪", F0A8: "□", F06F: "□", F0FE: "☒", F0FD: "☒", F0FC: "✓", F0FB: "✗", F0D8: "➢", F0E0: "→" },
-  symbol: { F0B7: "•", F0B0: "°", F0B1: "±", F0A3: "≤", F0B3: "≥", F0D7: "⋅", F0B4: "×", F0AE: "→", F0D3: "©", F0D2: "®", F0E2: "®", F0E3: "©" },
+  symbol: { F02A: "*", F0B7: "•", F0B0: "°", F0B1: "±", F0A3: "≤", F0B3: "≥", F0D7: "⋅", F0B4: "×", F0AE: "→", F0D3: "©", F0D2: "®", F0E2: "®", F0E3: "©" },
 };
 const SYM_IN_XML = /<w:sym\b[^>]*?w:font="([^"]+)"[^>]*?w:char="([0-9A-Fa-f]{4})"[^>]*\/>/g;
 const withSymbolText = (xml: string) =>
