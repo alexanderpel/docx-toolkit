@@ -19,3 +19,14 @@ test("a footnote and an endnote of one number each come back with their own text
 
   assert.deepEqual(footnotes, { "2": "In euros.", "endnote-2": "See the tax paper." });
 });
+
+test("a note that opens with a figure keeps it; a number typed where Word's is missing is left out", async () => {
+  const typed = `<w:footnote w:id="3"><w:p>${text("12 Please provide your tax number.")}</w:p></w:footnote>`;
+  const { footnotes } = await convertDocxBase64(
+    docx(`<w:p>${text("The fee")}${reference("footnote", 2)}${reference("footnote", 3)}</w:p>`, {
+      footnotes: note("footnote", 2, "30 days after signing.") + typed,
+    })
+  );
+
+  assert.deepEqual(footnotes, { "2": "30 days after signing.", "3": "Please provide your tax number." });
+});

@@ -62,6 +62,7 @@ const extractStyleAlignments = (entries: DocxFileEntry[]): Record<string, string
 const NOTE_BLOCK_RE = /<w:(?:foot|end)note\b([^>]*)>([\s\S]*?)<\/w:(?:foot|end)note>/g;
 const NOTE_ID_RE = /w:id="([^"]+)"/;
 const NOTE_TYPE_RE = /w:type="([^"]+)"/;
+const NOTE_NUMBER_RE = /<w:(?:foot|end)noteRef\b/;
 const NOTE_TEXT_RE = /<w:t[^>]*>([^<]*)<\/w:t>/g;
 
 /** Each footnote's text by its id, and each endnote's by "endnote-" and its id. */
@@ -85,11 +86,8 @@ const extractNotes = (entries: DocxFileEntry[], part: "footnotes" | "endnotes", 
     }
 
     const text = textParts.join("").trim();
-    if (text) {
-      // Strip the leading footnote number Word often prefixes.
-      const stripped = text.replace(/^\d+\s+/, "");
-      result[prefix + idMatch[1]] = stripped || text;
-    }
+    // A number opening the text is the note's own only where Word's is missing, so it was typed.
+    if (text) result[prefix + idMatch[1]] = (!NOTE_NUMBER_RE.test(body) && text.replace(/^\d+\s+/, "")) || text;
   }
 
   return result;
