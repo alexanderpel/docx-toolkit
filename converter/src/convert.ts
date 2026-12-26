@@ -133,10 +133,14 @@ const UNMARKED_IN_XML =
 const withMarkedDeletions = (xml: string) =>
   xml.replace(DELETION_IN_XML, (deletion) => deletion.replace(UNMARKED_IN_XML, ""));
 
+// Moved text SuperDoc drops at both places: it is given as deleted from the one and inserted at the other.
+const withMovesAsChanges = (xml: string) =>
+  xml.replace(/<(\/?)w:moveFrom(?=[\s>])/g, "<$1w:del").replace(/<(\/?)w:moveTo(?=[\s>])/g, "<$1w:ins");
+
 const withNbspStandIns = (entries: DocxFileEntry[]) =>
   entries.map((entry) =>
     /^word[\\/][^\\/]+\.xml$/.test(entry.name)
-      ? { ...entry, content: withSymbolText(withMarkedDeletions(entry.content).replace(NBSP_IN_XML, NBSP_STAND_IN)) }
+      ? { ...entry, content: withSymbolText(withMarkedDeletions(withMovesAsChanges(entry.content)).replace(NBSP_IN_XML, NBSP_STAND_IN)) }
       : entry
   );
 

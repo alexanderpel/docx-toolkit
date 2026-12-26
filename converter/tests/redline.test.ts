@@ -28,3 +28,12 @@ test("nothing in a deletion comes back as live: not its note, its line break or 
 
   assert.deepEqual(liveIn(json as Node), ["The fee is due", " on Closing."]);
 });
+
+test("moved text comes back as live once, where it was moved to", async () => {
+  const moved = (way: "moveFrom" | "moveTo") => `<w:${way} ${CHANGE}>${text("The fee is due on Closing.")}</w:${way}>`;
+  const { json } = await convertDocxBase64(
+    docx(`<w:p>${moved("moveFrom")}</w:p><w:p>${text("Costs are shared. ")}${moved("moveTo")}</w:p>`)
+  );
+
+  assert.deepEqual(liveIn(json as Node), ["Costs are shared. ", "The fee is due on Closing."]);
+});
