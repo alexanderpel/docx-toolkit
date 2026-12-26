@@ -220,7 +220,7 @@ export const convertDocxBase64 = async (
 
   const json = restoreNbsp(editor.getJSON());
   const styleAlignments = extractStyleAlignments(content as DocxFileEntry[]);
-  const footnotes = extractFootnoteContents(content as DocxFileEntry[]);
+  const footnotes = restoreNbsp(extractFootnoteContents(content as DocxFileEntry[])) as Record<string, string>;
 
   editor.destroy();
   window.close();
