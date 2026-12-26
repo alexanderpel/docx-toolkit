@@ -11,7 +11,7 @@ Receives a base64-encoded `.docx` payload, runs [SuperDoc](https://github.com/Ha
 - `json` — ProseMirror JSON of the document body
 - `styleAlignments` — resolved `styleId → paragraph alignment` map extracted from `word/styles.xml` (handles `<w:basedOn>` inheritance)
 - `images` — `docxPath → base64` of media embedded in the docx
-- `footnotes` — `footnoteId → plain text` from `word/footnotes.xml`
+- `footnotes` — `footnoteId → plain text` from `word/footnotes.xml`, and `endnote-<endnoteId> → plain text` from `word/endnotes.xml`
 
 Any host that wants to import `.docx` content into a ProseMirror-based editor can call this service. The translation from this output into a host-specific schema is the **caller's** responsibility.
 

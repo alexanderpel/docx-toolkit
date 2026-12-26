@@ -4,7 +4,7 @@ import { Editor, getStarterExtensions } from "superdoc/super-editor";
 // SuperDoc's headless editor parses a .docx into ProseMirror JSON. We
 // supplement that with two raw-XML passes the editor doesn't expose:
 //   - word/styles.xml → resolved paragraph-alignment-by-styleId (incl. basedOn)
-//   - word/footnotes.xml → footnote-id → plain-text content
+//   - word/footnotes.xml and word/endnotes.xml → note-id → plain-text content
 
 type DocxFileEntry = { name: string; content: string };
 
@@ -59,33 +59,28 @@ const extractStyleAlignments = (entries: DocxFileEntry[]): Record<string, string
   return resolved;
 };
 
-const FOOTNOTE_BLOCK_RE = /<w:footnote\b([^>]*)>([\s\S]*?)<\/w:footnote>/g;
-const FOOTNOTE_ID_RE = /w:id="([^"]+)"/;
-const FOOTNOTE_TYPE_RE = /w:type="([^"]+)"/;
-const FOOTNOTE_TEXT_RE = /<w:t[^>]*>([^<]*)<\/w:t>/g;
+const NOTE_BLOCK_RE = /<w:(?:foot|end)note\b([^>]*)>([\s\S]*?)<\/w:(?:foot|end)note>/g;
+const NOTE_ID_RE = /w:id="([^"]+)"/;
+const NOTE_TYPE_RE = /w:type="([^"]+)"/;
+const NOTE_TEXT_RE = /<w:t[^>]*>([^<]*)<\/w:t>/g;
 
-const extractFootnoteContents = (entries: DocxFileEntry[]): Record<string, string> => {
-  const fnEntry = entries.find(
-    (e) => e.name === "word/footnotes.xml" || e.name === "word\\footnotes.xml",
-  );
-  if (!fnEntry) return {};
-
-  const xml = fnEntry.content;
+/** Each footnote's text by its id, and each endnote's by "endnote-" and its id. */
+const extractNotes = (entries: DocxFileEntry[], part: "footnotes" | "endnotes", prefix = ""): Record<string, string> => {
+  const entry = entries.find((e) => e.name === `word/${part}.xml` || e.name === `word\\${part}.xml`);
   const result: Record<string, string> = {};
 
-  for (const match of xml.matchAll(FOOTNOTE_BLOCK_RE)) {
+  for (const match of entry?.content.matchAll(NOTE_BLOCK_RE) ?? []) {
     const attrs = match[1];
     const body = match[2];
 
-    // Skip system footnotes (separator, continuationSeparator)
-    if (attrs.match(FOOTNOTE_TYPE_RE)) continue;
+    // Skip system notes (separator, continuationSeparator)
+    if (attrs.match(NOTE_TYPE_RE)) continue;
 
-    const idMatch = attrs.match(FOOTNOTE_ID_RE);
+    const idMatch = attrs.match(NOTE_ID_RE);
     if (!idMatch) continue;
-    const id = idMatch[1];
 
     const textParts: string[] = [];
-    for (const t of body.matchAll(FOOTNOTE_TEXT_RE)) {
+    for (const t of body.matchAll(NOTE_TEXT_RE)) {
       textParts.push(t[1]);
     }
 
@@ -93,7 +88,7 @@ const extractFootnoteContents = (entries: DocxFileEntry[]): Record<string, strin
     if (text) {
       // Strip the leading footnote number Word often prefixes.
       const stripped = text.replace(/^\d+\s+/, "");
-      result[id] = stripped || text;
+      result[prefix + idMatch[1]] = stripped || text;
     }
   }
 
@@ -234,7 +229,10 @@ export const convertDocxBase64 = async (
 
   const json = restoreNbsp(editor.getJSON());
   const styleAlignments = extractStyleAlignments(content as DocxFileEntry[]);
-  const footnotes = restoreNbsp(extractFootnoteContents(content as DocxFileEntry[])) as Record<string, string>;
+  const footnotes = restoreNbsp({
+    ...extractNotes(content, "footnotes"),
+    ...extractNotes(content, "endnotes", "endnote-"),
+  }) as Record<string, string>;
 
   editor.destroy();
   window.close();
