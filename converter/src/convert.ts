@@ -125,9 +125,19 @@ const withSymbolText = (xml: string) =>
     return text ? `<w:t xml:space="preserve">${text}</w:t>` : whole;
   });
 
+// SuperDoc marks a deletion's words and fields as deleted and nothing else in it: a note, a tab, a line break or a
+// picture there came back as live. They are left out.
+const DELETION_IN_XML = /<w:del\b[^>]*[^/]>[\s\S]*?<\/w:del>/g;
+const UNMARKED_IN_XML =
+  /<w:(?:footnoteReference|endnoteReference|tab|br|cr)\b[^>]*\/>|<w:(drawing|pict|object)\b(?:(?!<w:\1\b)[\s\S])*?<\/w:\1>/g;
+const withMarkedDeletions = (xml: string) =>
+  xml.replace(DELETION_IN_XML, (deletion) => deletion.replace(UNMARKED_IN_XML, ""));
+
 const withNbspStandIns = (entries: DocxFileEntry[]) =>
   entries.map((entry) =>
-    /^word[\\/][^\\/]+\.xml$/.test(entry.name) ? { ...entry, content: withSymbolText(entry.content.replace(NBSP_IN_XML, NBSP_STAND_IN)) } : entry
+    /^word[\\/][^\\/]+\.xml$/.test(entry.name)
+      ? { ...entry, content: withSymbolText(withMarkedDeletions(entry.content).replace(NBSP_IN_XML, NBSP_STAND_IN)) }
+      : entry
   );
 
 const restoreNbsp = (node: unknown): unknown => {
