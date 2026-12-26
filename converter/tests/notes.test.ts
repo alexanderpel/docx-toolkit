@@ -30,3 +30,19 @@ test("a note that opens with a figure keeps it; a number typed where Word's is m
 
   assert.deepEqual(footnotes, { "2": "30 days after signing.", "3": "Please provide your tax number." });
 });
+
+test("a note reads as in Word: its lines apart, its hyphens and signs kept, words moved out of it gone", async () => {
+  const mark = (name: string) => `<w:r><w:${name}/></w:r>`;
+  const moved = `<w:moveFrom w:id="9" w:author="A" w:date="2026-01-01T00:00:00Z">${text(" Old place.")}</w:moveFrom>`;
+  const lines = [
+    `<w:p>${mark("footnoteRef")}${text(" Banks &amp; funds may:")}${moved}</w:p>`,
+    `<w:p>${text("(a)")}${mark("tab")}${text("use the term")}${mark("noBreakHyphen")}${text("out;")}${mark("br")}${text("(b) prepay.")}</w:p>`,
+  ];
+  const { footnotes } = await convertDocxBase64(
+    docx(`<w:p>${text("The fee")}${reference("footnote", 2)}</w:p>`, {
+      footnotes: `<w:footnote w:id="2">${lines.join("")}</w:footnote>`,
+    })
+  );
+
+  assert.deepEqual(footnotes, { "2": "Banks & funds may:\n(a) use the term\u2011out;\n(b) prepay." });
+});

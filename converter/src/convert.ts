@@ -63,7 +63,15 @@ const NOTE_BLOCK_RE = /<w:(?:foot|end)note\b([^>]*)>([\s\S]*?)<\/w:(?:foot|end)n
 const NOTE_ID_RE = /w:id="([^"]+)"/;
 const NOTE_TYPE_RE = /w:type="([^"]+)"/;
 const NOTE_NUMBER_RE = /<w:(?:foot|end)noteRef\b/;
-const NOTE_TEXT_RE = /<w:t[^>]*>([^<]*)<\/w:t>/g;
+const NOTE_TEXT_RE = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:(tab|noBreakHyphen)\/>|<w:(?:br|cr)\b[^>]*\/>|<\/w:p>/g;
+const NOTE_CHARACTERS: Record<string, string> = { tab: " ", noBreakHyphen: "\u2011" };
+
+/** A note's live words, its lines and paragraphs each on a line of their own. */
+const noteText = (xml: string) => {
+  const pieces = xml.replace(DELETION_IN_XML, "").matchAll(NOTE_TEXT_RE);
+  const text = Array.from(pieces, ([, words, character]) => words ?? NOTE_CHARACTERS[character] ?? "\n").join("");
+  return (JSDOM.fragment(text).textContent ?? "").trim();
+};
 
 /** Each footnote's text by its id, and each endnote's by "endnote-" and its id. */
 const extractNotes = (entries: DocxFileEntry[], part: "footnotes" | "endnotes", prefix = ""): Record<string, string> => {
@@ -80,12 +88,7 @@ const extractNotes = (entries: DocxFileEntry[], part: "footnotes" | "endnotes", 
     const idMatch = attrs.match(NOTE_ID_RE);
     if (!idMatch) continue;
 
-    const textParts: string[] = [];
-    for (const t of body.matchAll(NOTE_TEXT_RE)) {
-      textParts.push(t[1]);
-    }
-
-    const text = textParts.join("").trim();
+    const text = noteText(body);
     // A number opening the text is the note's own only where Word's is missing, so it was typed.
     if (text) result[prefix + idMatch[1]] = (!NOTE_NUMBER_RE.test(body) && text.replace(/^\d+\s+/, "")) || text;
   }
