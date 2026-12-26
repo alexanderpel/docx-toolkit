@@ -66,19 +66,52 @@ const NOTE_NUMBER_RE = /<w:(?:foot|end)noteRef\b/;
 const NOTE_TEXT_RE = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:(tab|noBreakHyphen)\/>|<w:(?:br|cr)\b[^>]*\/>|<\/w:p>/g;
 const NOTE_CHARACTERS: Record<string, string> = { tab: " ", noBreakHyphen: "\u2011" };
 
-/** A note's live words, its lines and paragraphs each on a line of their own. */
-const noteText = (xml: string) => {
-  const pieces = xml.replace(DELETION_IN_XML, "").matchAll(NOTE_TEXT_RE);
-  const text = Array.from(pieces, ([, words, character]) => words ?? NOTE_CHARACTERS[character] ?? "\n").join("");
-  return (JSDOM.fragment(text).textContent ?? "").trim();
+/** A note's live words, its lines and paragraphs each on a line of their own, without the mark it opens with. */
+const noteText = (xml: string, ownMark = "") => {
+  const pieces = Array.from(
+    xml.replace(DELETION_IN_XML, "").matchAll(NOTE_TEXT_RE),
+    ([, words, character]) => words ?? NOTE_CHARACTERS[character] ?? "\n"
+  );
+  // The mark is a text by itself, never the first letters of a word.
+  const opening = pieces.findIndex((piece) => piece.trim());
+  if (ownMark && pieces[opening]?.trim() === ownMark) pieces.splice(opening, 1);
+  return (JSDOM.fragment(pieces.join("")).textContent ?? "").trim();
 };
 
-/** Each footnote's text by its id, and each endnote's by "endnote-" and its id. */
-const extractNotes = (entries: DocxFileEntry[], part: "footnotes" | "endnotes", prefix = ""): Record<string, string> => {
-  const entry = entries.find((e) => e.name === `word/${part}.xml` || e.name === `word\\${part}.xml`);
+/** The name of a note's text in the answer: its id, an endnote's after "endnote-". */
+const noteName = (kind: string, id: string) => (kind.startsWith("end") ? `endnote-${id}` : id);
+
+// A reference whose note is marked by hand, and the rest of its run: that mark.
+const OWN_MARK_RE =
+  /<w:(foot|end)noteReference\b(?=[^>]*\bw:customMarkFollows="(?:1|true|on)")[^>]*\bw:id="([^"]+)"[^>]*\/>((?:(?!<\/w:r>)[\s\S])*)/g;
+
+/** The mark each such note has ("*"), by the note's name; empty where the file has one that is no text. */
+const extractOwnMarks = (entries: DocxFileEntry[]): Record<string, string> => {
+  const xml = entries.find((e) => /^word[\\/]document\.xml$/.test(e.name))?.content ?? "";
+  // "*," is the mark and the sentence's comma.
+  const marks = Array.from(xml.matchAll(OWN_MARK_RE), ([, kind, id, rest]) => [
+    noteName(kind, id),
+    noteText(rest).split(/[\s\uE000.,;:]/)[0],
+  ]);
+  return Object.fromEntries(marks);
+};
+
+type JsonNode = { type?: string; attrs?: Record<string, unknown>; content?: JsonNode[] };
+
+/** Tells every reference to a note marked by hand which mark follows it. */
+const tellOwnMarks = (node: JsonNode, marks: Record<string, string>): void => {
+  if (node.attrs?.customMarkFollows) {
+    node.attrs.customMark = marks[noteName(node.type ?? "", String(node.attrs.id))] ?? "";
+  }
+  node.content?.forEach((child) => tellOwnMarks(child, marks));
+};
+
+/** The text of each footnote or endnote, by its name. */
+const extractNotes = (entries: DocxFileEntry[], kind: "foot" | "end", ownMarks: Record<string, string>) => {
+  const part = new RegExp(`^word[\\\\/]${kind}notes\\.xml$`);
   const result: Record<string, string> = {};
 
-  for (const match of entry?.content.matchAll(NOTE_BLOCK_RE) ?? []) {
+  for (const match of entries.find((e) => part.test(e.name))?.content.matchAll(NOTE_BLOCK_RE) ?? []) {
     const attrs = match[1];
     const body = match[2];
 
@@ -88,9 +121,10 @@ const extractNotes = (entries: DocxFileEntry[], part: "footnotes" | "endnotes", 
     const idMatch = attrs.match(NOTE_ID_RE);
     if (!idMatch) continue;
 
-    const text = noteText(body);
+    const name = noteName(kind, idMatch[1]);
+    const text = noteText(body, ownMarks[name]);
     // A number opening the text is the note's own only where Word's is missing, so it was typed.
-    if (text) result[prefix + idMatch[1]] = (!NOTE_NUMBER_RE.test(body) && text.replace(/^\d+\s+/, "")) || text;
+    if (text) result[name] = (!NOTE_NUMBER_RE.test(body) && text.replace(/^\d+\s+/, "")) || text;
   }
 
   return result;
@@ -228,11 +262,13 @@ export const convertDocxBase64 = async (
     telemetry: { enabled: false },
   });
 
-  const json = restoreNbsp(editor.getJSON());
+  const json = restoreNbsp(editor.getJSON()) as JsonNode;
+  const ownMarks = extractOwnMarks(content);
+  tellOwnMarks(json, ownMarks);
   const styleAlignments = extractStyleAlignments(content as DocxFileEntry[]);
   const footnotes = restoreNbsp({
-    ...extractNotes(content, "footnotes"),
-    ...extractNotes(content, "endnotes", "endnote-"),
+    ...extractNotes(content, "foot", ownMarks),
+    ...extractNotes(content, "end", ownMarks),
   }) as Record<string, string>;
 
   editor.destroy();

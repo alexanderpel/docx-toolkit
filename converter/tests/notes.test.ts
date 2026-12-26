@@ -47,15 +47,52 @@ test("a note reads as in Word: its lines apart, its hyphens and signs kept, word
   assert.deepEqual(footnotes, { "2": "Banks & funds may:\n(a) use the term\u2011out;\n(b) prepay." });
 });
 
-test("the asterisk of Word's Symbol font comes back, as a note's mark in the text and in the note", async () => {
+type Node = { attrs?: Record<string, unknown>; content?: Node[] };
+/** The marks the references say they have, in order. */
+const marksIn = (node: Node): unknown[] => [
+  ...(node.attrs?.customMarkFollows ? [node.attrs.customMark] : []),
+  ...(node.content ?? []).flatMap(marksIn),
+];
+const marked = (kind: "footnote" | "endnote", id: number, mark: string) =>
+  `<w:r><w:${kind}Reference w:customMarkFollows="1" w:id="${id}"/>${mark}</w:r>`;
+
+test("the asterisk of Word's Symbol font comes back, as a note's mark", async () => {
   const asterisk = '<w:sym w:font="Symbol" w:char="F02A"/>';
   const { json, footnotes } = await convertDocxBase64(
+    docx(`<w:p>${text("[is]/[is not]")}${marked("footnote", 2, asterisk)}${text(" resident")}</w:p>`, {
+      footnotes: `<w:footnote w:id="2"><w:p><w:r>${asterisk}</w:r>${text(" Delete as applicable.")}</w:p></w:footnote>`,
+    })
+  );
+
+  assert.deepEqual(marksIn(json as Node), ["*"]);
+  assert.deepEqual(footnotes, { "2": "Delete as applicable." });
+});
+
+test("a note marked by hand says its mark, and its text comes without it", async () => {
+  const words = (value: string) => `<w:t xml:space="preserve">${value}</w:t>`;
+  const picture = '<w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="star"/></w:pict>';
+  const written = (kind: "footnote" | "endnote", id: number, ...runs: string[]) =>
+    `<w:${kind} w:id="${id}"><w:p>${runs.map(text).join("")}</w:p></w:${kind}>`;
+  const { json, footnotes } = await convertDocxBase64(
     docx(
-      `<w:p>${text("[is]/[is not]")}<w:r><w:footnoteReference w:customMarkFollows="1" w:id="2"/>${asterisk}</w:r>${text(" resident")}</w:p>`,
-      { footnotes: `<w:footnote w:id="2"><w:p><w:r>${asterisk}</w:r>${text(" Delete as applicable.")}</w:p></w:footnote>` }
+      `<w:p>${text("resident in [ ]")}${marked("footnote", 2, words("*,"))}${text(" a Lender")}${marked("footnote", 3, words("a"))}` +
+        `${text(" or an Agent")}${marked("footnote", 4, words("a"))}${text(" at Closing")}${marked("endnote", 2, picture)}</w:p>`,
+      {
+        footnotes:
+          written("footnote", 2, "*", " Insert the country.") +
+          written("footnote", 3, "a", "Delete as applicable.") +
+          // Not typed in front of the note: its first word only starts with the same letter.
+          written("footnote", 4, "applicable to an Agent."),
+        endnotes: written("endnote", 2, "To be agreed."),
+      }
     )
   );
 
-  assert.match(JSON.stringify(json), /"text":"\*"/);
-  assert.deepEqual(footnotes, { "2": "* Delete as applicable." });
+  assert.deepEqual(marksIn(json as Node), ["*", "a", "a", ""]);
+  assert.deepEqual(footnotes, {
+    "2": "Insert the country.",
+    "3": "Delete as applicable.",
+    "4": "applicable to an Agent.",
+    "endnote-2": "To be agreed.",
+  });
 });
