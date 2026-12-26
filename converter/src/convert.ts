@@ -168,11 +168,11 @@ const withMovesAsChanges = (xml: string) =>
   xml.replace(/<(\/?)w:moveFrom(?=[\s>])/g, "<$1w:del").replace(/<(\/?)w:moveTo(?=[\s>])/g, "<$1w:ins");
 
 const withNbspStandIns = (entries: DocxFileEntry[]) =>
-  entries.map((entry) =>
-    /^word[\\/][^\\/]+\.xml$/.test(entry.name)
-      ? { ...entry, content: withSymbolText(withMarkedDeletions(withMovesAsChanges(entry.content)).replace(NBSP_IN_XML, NBSP_STAND_IN)) }
-      : entry
-  );
+  entries.map((entry) => {
+    if (!/^word[\\/][^\\/]+\.xml$/.test(entry.name)) return entry;
+    const live = withMarkedDeletions(withMovesAsChanges(entry.content));
+    return { ...entry, content: withSymbolText(live.replace(NBSP_IN_XML, NBSP_STAND_IN)) };
+  });
 
 const restoreNbsp = (node: unknown): unknown => {
   if (Array.isArray(node)) return node.map(restoreNbsp);
